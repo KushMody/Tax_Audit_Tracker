@@ -262,6 +262,34 @@ export default function App() {
     a.download=`NHC_TaxAudit_${new Date().toISOString().slice(0,10)}.csv`; a.click();
   }
 
+  function exportJSON() {
+    const data = { clients, firm, version: "4.0", timestamp: new Date().toISOString() };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement("a");
+    a.href = url; a.download = `NHC_TaxAudit_Backup_${new Date().toISOString().slice(0,10)}.json`;
+    a.click(); URL.revokeObjectURL(url);
+  }
+
+  function handleImport(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const data = JSON.parse(evt.target.result);
+        if (data.clients && data.firm) {
+          if (confirm("This will overwrite current data. Continue?")) {
+            updateClients(data.clients, data.firm);
+            alert("Data restored successfully!");
+          }
+        } else { alert("Invalid backup file format."); }
+      } catch (err) { alert("Error reading file: " + err.message); }
+    };
+    reader.readAsText(file);
+    e.target.value = ""; // reset
+  }
+
   function SortTh({ k, children, style={} }) {
     const icon = sort.key===k ? (sort.dir===1?" ▲":" ▼") : "";
     return (
@@ -304,6 +332,10 @@ export default function App() {
           </div>
         </div>
         <div style={{ display:"flex", gap:8, alignItems:"center", flexWrap:"wrap" }}>
+          <div style={{ marginRight:12, display:"flex", alignItems:"center", gap:4 }}>
+             <span style={{ width:6, height:6, borderRadius:"50%", background:"var(--color-text-success)" }}></span>
+             <span style={{ fontSize:10, color:"var(--color-text-secondary)", textTransform:"uppercase", letterSpacing:"0.04em" }}>Stored Locally</span>
+          </div>
           {saved && <span style={{ fontSize:11, color:"var(--color-text-success)" }}>✓ Saved</span>}
           <button onClick={()=>setModal("config")} style={{ fontSize:12, padding:"5px 12px", borderRadius:6,
             border:"0.5px solid var(--color-border-secondary)", background:"none", cursor:"pointer",
@@ -584,6 +616,24 @@ export default function App() {
             <div style={{ padding:"10px 14px", borderRadius:6, fontSize:12, background:"var(--color-background-warning)",
               color:"var(--color-text-warning)", border:"0.5px solid var(--color-border-warning)" }}>
               Firm max limit = 60 × {firm.partners.filter(p=>p.trim()).length} partners = {firm.partners.filter(p=>p.trim()).length*60} assignments
+            </div>
+            <div style={{ marginTop:10, borderTop:"0.5px solid var(--color-border-tertiary)", paddingTop:14 }}>
+              <div style={{ fontSize:11, color:"var(--color-text-secondary)", textTransform:"uppercase", letterSpacing:"0.06em", marginBottom:8 }}>Master Backup (Persistence)</div>
+              <div style={{ display:"flex", gap:10 }}>
+                <button onClick={exportJSON}
+                  style={{ flex:1, padding:"8px 12px", borderRadius:6, border:"0.5px solid var(--color-border-secondary)",
+                    background:"none", cursor:"pointer", fontSize:12, fontFamily:"inherit", color:"var(--color-text-primary)" }}>
+                  ↓ Download Backup (.json)
+                </button>
+                <label style={{ flex:1, padding:"8px 12px", borderRadius:6, border:"0.5px solid var(--color-border-secondary)",
+                    background:"none", cursor:"pointer", fontSize:12, fontFamily:"inherit", color:"var(--color-text-primary)", textAlign:"center" }}>
+                  ↑ Restore from File
+                  <input type="file" accept=".json" onChange={handleImport} style={{ display:"none" }}/>
+                </label>
+              </div>
+              <div style={{ fontSize:10, color:"var(--color-text-secondary)", marginTop:6, fontStyle:"italic" }}>
+                Tip: Download a backup periodically. Restore if you clear browser data or switch devices.
+              </div>
             </div>
           </div>
           <div style={{ display:"flex", gap:8, justifyContent:"flex-end", marginTop:20 }}>
