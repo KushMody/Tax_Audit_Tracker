@@ -255,11 +255,223 @@ export default function App() {
 
   function exportCSV() {
     const hdr=["#","Client Name","PAN","Entity Type","Turnover","Section","Counts Limit?","Partner","Audit Status","Docs","UDIN","Remarks","Fees","Fees Amount"];
-    const rows=clients.map((c,i)=>[i+1,c.name,c.pan||"",c.type||"",c.turnover||"",secLabel(c.section),
-      isExcl(c.section)?"No":"Yes",c.partner||"",c.auditStatus||"",c.docs||"",c.udin||"",(c.remarks||"").replace(/,/g,";"),c.fees||"",c.feesAmt||""]);
+    const rows=clients.map((c,i)=>[
+      i+1,
+      c.name,
+      c.pan||"",
+      c.type||"",
+      c.turnover||"",
+      secLabel(c.section),
+      isExcl(c.section)?"No":"Yes",
+      c.partner||"",
+      AUDIT_STATUSES.find(a=>a.v===c.auditStatus)?.l || c.auditStatus || "Pending",
+      TRI.find(t=>t.v===c.docs)?.l || c.docs || "Pending",
+      c.udin||"",
+      (c.remarks||"").replace(/"/g, '""'),
+      TRI.find(t=>t.v===c.fees)?.l || c.fees || "Pending",
+      c.feesAmt||""
+    ]);
     const csv=[hdr,...rows].map(r=>r.map(v=>`"${v}"`).join(",")).join("\n");
     const a=document.createElement("a"); a.href="data:text/csv;charset=utf-8,"+encodeURIComponent(csv);
     a.download=`NHC_TaxAudit_${new Date().toISOString().slice(0,10)}.csv`; a.click();
+  }
+
+  function parseCSV(text) {
+    const lines = [];
+    let cur = '';
+    let inQuotes = false;
+    let row = [];
+
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      const nextC = text[i + 1];
+
+      if (c === '"') {
+        if (inQuotes && nextC === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (c === ',' && !inQuotes) {
+        row.push(cur.trim());
+        cur = '';
+      } else if ((c === '\r' || c === '\n') && !inQuotes) {
+        if (c === '\r' && nextC === '\n') {
+          i++;
+        }
+        row.push(cur.trim());
+        cur = '';
+        if (row.some(cell => cell.length > 0)) {
+          lines.push(row);
+        }
+        row = [];
+      } else {
+        cur += c;
+      }
+    }
+    if (cur.length > 0 || row.length > 0) {
+      row.push(cur.trim());
+      if (row.some(cell => cell.length > 0)) {
+        lines.push(row);
+      }
+    }
+    return lines;
+  }
+
+  function handleCSVImport(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const rows = parseCSV(evt.target.result);
+        if (rows.length < 2) {
+          alert("CSV file is empty or missing headers.");
+          return;
+        }
+
+        const headerRow = rows[0].map(h => h.toLowerCase().trim());
+        
+        const getIdx = (candidates) => headerRow.findIndex(h => candidates.some(c => h.includes(c)));
+
+        const nameIdx = getIdx(["client name", "name", "client"]);
+        const panIdx = getIdx(["pan"]);
+        const typeIdx = getIdx(["entity type", "entity", "type"]);
+        const turnoverIdx = getIdx(["turnover"]);
+        const secIdx = getIdx(["section"]);
+        const partnerIdx = getIdx(["partner"]);
+        const statusIdx = getIdx(["audit status", "audit"]);
+        const docsIdx = getIdx(["docs"]);
+        const udinIdx = getIdx(["udin"]);
+        const remarksIdx = getIdx(["remarks"]);
+        const feesAmtIdx = getIdx(["fees amount", "feesamt", "fee amount"]);
+        const feesIdx = headerRow.findIndex(h => h === "fees" || h === "fees status" || h === "fee status");
+
+        if (nameIdx === -1) {
+          alert("Invalid CSV format. Header 'Client Name' or 'Name' is required.");
+          return;
+        }
+
+        const importedClients = [];
+        let skipped = 0;
+
+        for (let i = 1; i < rows.length; i++) {
+          const r = rows[i];
+          const name = (r[nameIdx] || "").trim();
+          if (!name) { skipped++; continue; }
+
+          const pan = panIdx !== -1 ? (r[panIdx] || "").trim().toUpperCase() : "";
+          
+          let type = "Private Limited";
+          if (typeIdx !== -1 && r[typeIdx]) {
+            const rawType = r[typeIdx].trim();
+            const matched = ENTITY_TYPES.find(t => t.toLowerCase() === rawType.toLowerCase());
+            if (matched) type = matched;
+          }
+
+          const turnover = turnoverIdx !== -1 ? (r[turnoverIdx] || "").replace(/[^0-9.]/g, "") : "";
+
+          // Section reverse mapping
+          let section = "44AB_a";
+          if (secIdx !== -1 && r[secIdx]) {
+            const rawSec = r[secIdx].toLowerCase();
+            if (rawSec.includes("44ab(a)") || rawSec.includes("44ab_a") || rawSec.includes("turnover >") || rawSec.includes("1 cr")) section = "44AB_a";
+            else if (rawSec.includes("44ab(b)") || rawSec.includes("44ab_b") || rawSec.includes("receipts >") || rawSec.includes("50 l")) section = "44AB_b";
+            else if (rawSec.includes("44ab(c)") || rawSec.includes("44ab_c") || rawSec.includes("44ae")) section = "44AB_c";
+            else if (rawSec.includes("44ab(d)") || rawSec.includes("44ab_d") || rawSec.includes("44ada")) section = "44AB_d";
+            else if (rawSec.includes("44ab(e)") || rawSec.includes("44ab_e") || rawSec.includes("44ad")) section = "44AB_e";
+          }
+
+          const partner = partnerIdx !== -1 && (r[partnerIdx] || "").trim() ? r[partnerIdx].trim() : (partners[0] || "");
+
+          // Audit status mapping
+          let auditStatus = "pending";
+          if (statusIdx !== -1 && r[statusIdx]) {
+            const s = r[statusIdx].toLowerCase().trim();
+            if (s === "done" || s === "completed") auditStatus = "done";
+            else if (s === "in progress" || s === "inprogress") auditStatus = "inprogress";
+            else if (s === "not started" || s === "notstarted") auditStatus = "notstarted";
+            else if (s === "pending") auditStatus = "pending";
+          }
+
+          // Docs mapping
+          let docs = "no";
+          if (docsIdx !== -1 && r[docsIdx]) {
+            const d = r[docsIdx].toLowerCase().trim();
+            if (d === "received" || d === "yes") docs = "yes";
+            else if (d === "partial") docs = "partial";
+            else if (d === "pending" || d === "no") docs = "no";
+          }
+
+          const udin = udinIdx !== -1 ? (r[udinIdx] || "").trim().toUpperCase() : "";
+          const remarks = remarksIdx !== -1 ? (r[remarksIdx] || "").trim() : "";
+
+          // Fees status mapping
+          let fees = "no";
+          if (feesIdx !== -1 && r[feesIdx]) {
+            const f = r[feesIdx].toLowerCase().trim();
+            if (f === "received" || f === "yes") fees = "yes";
+            else if (f === "partial") fees = "partial";
+            else if (f === "pending" || f === "no") fees = "no";
+          }
+
+          const feesAmt = feesAmtIdx !== -1 ? (r[feesAmtIdx] || "").replace(/[^0-9.]/g, "") : "";
+
+          importedClients.push({
+            id: (Date.now() + i).toString() + Math.random().toString(36).substring(2, 5),
+            name,
+            pan,
+            type,
+            turnover,
+            section,
+            partner,
+            auditStatus,
+            docs,
+            udin,
+            remarks,
+            fees,
+            feesAmt
+          });
+        }
+
+        if (importedClients.length === 0) {
+          alert("No valid clients found in CSV.");
+          return;
+        }
+
+        const shouldAppend = confirm(
+          `Found ${importedClients.length} clients in CSV.\n\nClick OK to APPEND / UPDATE existing client list (${clients.length} current clients).\nClick CANCEL to OVERWRITE current list.`
+        );
+
+        if (shouldAppend) {
+          const merged = [...clients];
+          let added = 0, updated = 0;
+          importedClients.forEach(newC => {
+            const existingIdx = merged.findIndex(c => 
+              (newC.pan && c.pan && c.pan.toUpperCase() === newC.pan.toUpperCase()) ||
+              (c.name.trim().toLowerCase() === newC.name.trim().toLowerCase())
+            );
+            if (existingIdx !== -1) {
+              merged[existingIdx] = { ...merged[existingIdx], ...newC, id: merged[existingIdx].id };
+              updated++;
+            } else {
+              merged.push(newC);
+              added++;
+            }
+          });
+          updateClients(merged);
+          alert(`CSV Imported Successfully!\n✓ ${added} clients added\n✓ ${updated} clients updated`);
+        } else {
+          updateClients(importedClients);
+          alert(`CSV Imported Successfully!\n✓ Overwrote list with ${importedClients.length} clients`);
+        }
+      } catch (err) {
+        alert("Error importing CSV: " + err.message);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
   }
 
   function exportJSON() {
@@ -345,8 +557,14 @@ export default function App() {
           <button onClick={exportCSV} style={{ fontSize:12, padding:"5px 12px", borderRadius:6,
             border:"0.5px solid var(--color-border-secondary)", background:"none", cursor:"pointer",
             color:"var(--color-text-secondary)", fontFamily:"inherit" }}>
-            ↓ CSV
+            ↓ Export CSV
           </button>
+          <label style={{ fontSize:12, padding:"5px 12px", borderRadius:6,
+            border:"0.5px solid var(--color-border-secondary)", background:"none", cursor:"pointer",
+            color:"var(--color-text-secondary)", fontFamily:"inherit", display:"inline-flex", alignItems:"center" }}>
+            ↑ Upload CSV
+            <input type="file" accept=".csv" onChange={handleCSVImport} style={{ display:"none" }}/>
+          </label>
           <button onClick={openAdd} style={{ fontSize:12, padding:"5px 14px", borderRadius:6,
             background:"var(--color-text-primary)", color:"var(--color-background-primary)",
             border:"none", cursor:"pointer", fontWeight:500, fontFamily:"inherit" }}>
